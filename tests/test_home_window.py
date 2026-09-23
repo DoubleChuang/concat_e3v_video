@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication
 
 from app.settings import AppSettings
 from app.ui.home_window import HomeWindow
+from upload_mp4_to_youtube import UPLOAD_HISTORY_DEFAULT
 
 
 @pytest.fixture(scope="module")
@@ -88,3 +89,19 @@ def test_close_quits_when_guard_clear(qapp, monkeypatch, tmp_path):
     home.quit_guard = lambda: False
     home.close()
     assert quit_called == [1]
+
+
+def test_history_placeholder_shows_default(qapp, monkeypatch, tmp_path):
+    home = _make_home(tmp_path, monkeypatch)
+    assert home.history_edit.placeholderText() == f"預設: {UPLOAD_HISTORY_DEFAULT.as_posix()}"
+
+
+def test_history_tooltip_default_when_empty(qapp, monkeypatch, tmp_path):
+    home = _make_home(tmp_path, monkeypatch)
+    assert home.history_edit.toolTip() == UPLOAD_HISTORY_DEFAULT.as_posix()
+
+
+def test_history_tooltip_updates_on_edit(qapp, monkeypatch, tmp_path):
+    home = _make_home(tmp_path, monkeypatch)
+    home.history_edit.setText(str(tmp_path / "h.json"))
+    assert home.history_edit.toolTip() == str(tmp_path / "h.json")

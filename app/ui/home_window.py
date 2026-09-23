@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.settings import AppSettings
+from app.ui.path_field import set_effective_placeholder, set_effective_tooltip
 from app.ui.update_menu import attach_help_menu
 from app.ui.update_presenter import UpdatePresenter, build_default_presenter
 from upload_mp4_to_youtube import UPLOAD_HISTORY_DEFAULT
@@ -45,8 +46,9 @@ class HomeWindow(QWidget):
 
         form = QFormLayout()
         self.history_edit = QLineEdit()
-        self.history_edit.setPlaceholderText(f"預設: {UPLOAD_HISTORY_DEFAULT}")
+        set_effective_placeholder(self.history_edit, UPLOAD_HISTORY_DEFAULT.as_posix())
         self.history_edit.textChanged.connect(self._save_history_file)
+        self.history_edit.textChanged.connect(self._update_history_tooltip)
         history_btn = QPushButton("瀏覽...")
         history_btn.clicked.connect(self._pick_history_file)
         row = QWidget()
@@ -62,6 +64,7 @@ class HomeWindow(QWidget):
         self.help_menu = attach_help_menu(self, self._updater, self._settings)
 
         self._load_settings()
+        self._update_history_tooltip(self.history_edit.text())
 
     def _pick_history_file(self):
         path, _ = QFileDialog.getSaveFileName(
@@ -75,6 +78,11 @@ class HomeWindow(QWidget):
     def _save_history_file(self, _text):
         self._settings.set_value(
             "upload_history_file", self.history_edit.text()
+        )
+
+    def _update_history_tooltip(self, text):
+        set_effective_tooltip(
+            self.history_edit, text, UPLOAD_HISTORY_DEFAULT.as_posix()
         )
 
     def _load_settings(self):
