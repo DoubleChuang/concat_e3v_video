@@ -57,6 +57,32 @@ def test_on_upload_history_from_settings(qapp, monkeypatch, tmp_path):
     assert captured["cfg"].history_file == str(tmp_path / "h.json")
 
 
+def test_cs_placeholder_shows_default(qapp, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "app.ui.upload_window._default_client_secrets_path", lambda: "/tmp/cs.json"
+    )
+    window = _make_window(tmp_path, monkeypatch)
+    assert window.cs_edit.placeholderText() == "預設: /tmp/cs.json"
+
+
+def test_cs_placeholder_unset(qapp, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "app.ui.upload_window._default_client_secrets_path", lambda: None
+    )
+    window = _make_window(tmp_path, monkeypatch)
+    assert window.cs_edit.placeholderText() == "未設定"
+
+
+def test_cs_tooltip_default_and_custom(qapp, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "app.ui.upload_window._default_client_secrets_path", lambda: "/tmp/cs.json"
+    )
+    window = _make_window(tmp_path, monkeypatch)
+    assert window.cs_edit.toolTip() == "/tmp/cs.json"
+    window.cs_edit.setText("/tmp/other.json")
+    assert window.cs_edit.toolTip() == "/tmp/other.json"
+
+
 def test_on_upload_history_default_when_unset(qapp, monkeypatch, tmp_path):
     captured = {}
     _fake_worker(monkeypatch, captured)

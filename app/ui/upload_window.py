@@ -9,9 +9,11 @@ from PySide6.QtWidgets import (
 
 from app.settings import AppSettings, get_upload_history_file
 from app.ui.auth_dialog import AuthDialog
+from app.ui.path_field import set_effective_placeholder, set_effective_tooltip
 from app.upload_worker import UploadConfig, UploadWorker
 from upload_mp4_to_youtube import (
     SUPPORTED_VIDEO_EXTENSIONS,
+    _default_client_secrets_path,
     is_supported_video_file,
     list_video_files,
 )
@@ -136,6 +138,10 @@ class UploadWindow(QDialog):
         form.addRow("Client Secrets:", row)
         layout.addLayout(form)
 
+        self._cs_default = _default_client_secrets_path()
+        set_effective_placeholder(self.cs_edit, self._cs_default)
+        self.cs_edit.textChanged.connect(self._update_cs_tooltip)
+
         self.log_edit = QPlainTextEdit()
         self.log_edit.setReadOnly(True)
         layout.addWidget(self.log_edit, 1)
@@ -145,6 +151,7 @@ class UploadWindow(QDialog):
         layout.addWidget(self.upload_btn)
 
         self._load_settings()
+        self._update_cs_tooltip(self.cs_edit.text())
 
     def _pick_files(self):
         paths, _ = QFileDialog.getOpenFileNames(
@@ -190,6 +197,9 @@ class UploadWindow(QDialog):
         )
         if path:
             self.cs_edit.setText(path)
+
+    def _update_cs_tooltip(self, text):
+        set_effective_tooltip(self.cs_edit, text, self._cs_default)
 
     def _add_pasted_paths(self):
         text = self.paste_edit.toPlainText()
