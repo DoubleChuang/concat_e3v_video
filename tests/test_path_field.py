@@ -31,6 +31,16 @@ def test_effective_value_empty_without_default():
     assert effective_value("", None) == ""
 
 
+def test_effective_value_whitespace_without_default():
+    assert effective_value("   ", None) == ""
+
+
+def test_tooltip_whitespace_unset(qapp):
+    edit = QLineEdit()
+    set_effective_tooltip(edit, "   ", None)
+    assert edit.toolTip() == UNSET_TEXT
+
+
 def test_placeholder_shows_default(qapp):
     edit = QLineEdit()
     set_effective_placeholder(edit, "/tmp/cs.json")
