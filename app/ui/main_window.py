@@ -13,9 +13,11 @@ from app.ffmpeg import resolve_ffmpeg
 from app.pipeline import PipelineConfig
 from app.settings import AppSettings, get_upload_history_file
 from app.ui.auth_dialog import AuthDialog
+from app.ui.path_field import set_effective_placeholder, set_effective_tooltip
 from app.ui.update_menu import attach_help_menu
 from app.ui.update_presenter import UpdatePresenter, build_default_presenter
 from app.worker import PipelineWorker
+from upload_mp4_to_youtube import _default_client_secrets_path
 
 
 class MainWindow(QMainWindow):
@@ -42,12 +44,16 @@ class MainWindow(QMainWindow):
         src_btn = QPushButton("瀏覽...")
         src_btn.clicked.connect(lambda: self._pick_dir(self.src_edit))
         self.src_edit.textChanged.connect(self._save_src_dir)
+        self.src_edit.textChanged.connect(self._update_src_tooltip)
+        set_effective_placeholder(self.src_edit, None)
         form.addRow("來源目錄:", self._row(self.src_edit, src_btn))
 
         self.dst_edit = QLineEdit()
         dst_btn = QPushButton("瀏覽...")
         dst_btn.clicked.connect(lambda: self._pick_dir(self.dst_edit))
         self.dst_edit.textChanged.connect(self._save_dst_dir)
+        self.dst_edit.textChanged.connect(self._update_dst_tooltip)
+        set_effective_placeholder(self.dst_edit, None)
         form.addRow("輸出目錄:", self._row(self.dst_edit, dst_btn))
 
         tz = QTimeZone(b"Asia/Taipei")
@@ -102,6 +108,9 @@ class MainWindow(QMainWindow):
         self.cs_edit = QLineEdit()
         cs_btn = QPushButton("瀏覽...")
         cs_btn.clicked.connect(lambda: self._pick_file(self.cs_edit, "Client Secrets JSON (*.json)"))
+        self._cs_default = _default_client_secrets_path()
+        set_effective_placeholder(self.cs_edit, self._cs_default)
+        self.cs_edit.textChanged.connect(self._update_cs_tooltip)
         up_layout.addRow("Client Secrets:", self._row(self.cs_edit, cs_btn))
         layout.addWidget(self.upload_group)
 
@@ -125,6 +134,9 @@ class MainWindow(QMainWindow):
         self.help_menu = attach_help_menu(self, self._updater, self._settings)
 
         self._load_settings()
+        self._update_src_tooltip(self.src_edit.text())
+        self._update_dst_tooltip(self.dst_edit.text())
+        self._update_cs_tooltip(self.cs_edit.text())
 
     def _row(self, edit: QLineEdit, btn: QPushButton) -> QWidget:
         row = QWidget()
@@ -187,6 +199,15 @@ class MainWindow(QMainWindow):
 
     def _save_dst_dir(self, _text):
         self._settings.set_value("dst_dir", self.dst_edit.text())
+
+    def _update_src_tooltip(self, text):
+        set_effective_tooltip(self.src_edit, text, None)
+
+    def _update_dst_tooltip(self, text):
+        set_effective_tooltip(self.dst_edit, text, None)
+
+    def _update_cs_tooltip(self, text):
+        set_effective_tooltip(self.cs_edit, text, self._cs_default)
 
     def _validate(self) -> list[str]:
         errors = []

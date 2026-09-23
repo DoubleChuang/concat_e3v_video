@@ -139,3 +139,40 @@ def test_build_cfg_history_file_default(qapp, monkeypatch, tmp_path):
     window = _make_window(tmp_path, monkeypatch)
     cfg = window._build_cfg()
     assert cfg.history_file == UPLOAD_HISTORY_DEFAULT.as_posix()
+
+
+def test_src_dst_placeholder_unset(qapp, monkeypatch, tmp_path):
+    window = _make_window(tmp_path, monkeypatch)
+    assert window.src_edit.placeholderText() == "未設定"
+    assert window.dst_edit.placeholderText() == "未設定"
+
+
+def test_src_tooltip_shows_full_path(qapp, monkeypatch, tmp_path):
+    window = _make_window(tmp_path, monkeypatch)
+    long_path = str(tmp_path / ("a" * 80) / "sub")
+    window.src_edit.setText(long_path)
+    assert window.src_edit.toolTip() == long_path
+
+
+def test_src_tooltip_unset_when_empty(qapp, monkeypatch, tmp_path):
+    window = _make_window(tmp_path, monkeypatch)
+    window.src_edit.clear()
+    assert window.src_edit.toolTip() == "未設定"
+
+
+def test_cs_placeholder_shows_default(qapp, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "app.ui.main_window._default_client_secrets_path", lambda: "/tmp/cs.json"
+    )
+    window = _make_window(tmp_path, monkeypatch)
+    assert window.cs_edit.placeholderText() == "預設: /tmp/cs.json"
+
+
+def test_cs_tooltip_default_and_custom(qapp, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "app.ui.main_window._default_client_secrets_path", lambda: "/tmp/cs.json"
+    )
+    window = _make_window(tmp_path, monkeypatch)
+    assert window.cs_edit.toolTip() == "/tmp/cs.json"
+    window.cs_edit.setText("/tmp/other.json")
+    assert window.cs_edit.toolTip() == "/tmp/other.json"
