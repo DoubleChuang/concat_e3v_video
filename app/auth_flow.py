@@ -1,7 +1,10 @@
+import logging
 import threading
 from typing import Callable
 
-from upload_mp4_to_youtube import check_youtube_upload_available
+from upload_mp4_to_youtube import ReauthRequired, check_youtube_upload_available
+
+logger = logging.getLogger(__name__)
 
 
 class AuthFlow:
@@ -39,6 +42,7 @@ class AuthFlow:
         client_secrets: str | None,
         credentials_file: str | None,
     ) -> bool:
+        reauth_retries = 0
         while not self._cancel_event.is_set():
             try:
                 check_youtube_upload_available(
@@ -47,7 +51,31 @@ class AuthFlow:
                     get_code_callback=self._get_code_callback,
                 )
                 return True
+            except ReauthRequired as exc:
+                # Stored credentials were cleared; retry immediately so the
+                # interactive authorization dialog opens in this session.
+                reauth_retries += 1
+                logger.warning(
+                    "YouTube authorization expired (%s); "
+                    "starting re-authorization (attempt %s)",
+                    exc,
+                    reauth_retries,
+                )
+                if reauth_retries < 2:
+                    continue
+                # Avoid spinning if the credentials cannot be cleared;
+                # fall back to asking the user.
+                self._emit_auth_required(str(exc))
+                self._retry_event.wait()
+                self._retry_event.clear()
+                reauth_retries = 0
             except BaseException as exc:
+                logger.error(
+                    "YouTube auth check failed: %s: %s",
+                    type(exc).__name__,
+                    exc,
+                    exc_info=True,
+                )
                 self._emit_auth_required(str(exc))
                 self._retry_event.wait()
                 self._retry_event.clear()

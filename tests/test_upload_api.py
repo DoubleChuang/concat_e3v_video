@@ -70,6 +70,71 @@ def test_check_available_uses_custom_get_code_callback(monkeypatch, fake_vendore
     assert calls.get("listed")
 
 
+def test_check_available_reraises_reauth_required(monkeypatch, fake_vendored):
+    auth, _browser, _console, _main = fake_vendored
+
+    class FakeReauthRequired(Exception):
+        pass
+
+    auth.ReauthRequired = FakeReauthRequired
+
+    def fake_get_resource(client_secrets, credentials_file, get_code_callback=None):
+        raise FakeReauthRequired(
+            "invalid_grant: Token has been expired or revoked."
+        )
+
+    auth.get_resource = fake_get_resource
+    monkeypatch.setattr(up, "_default_client_secrets_path", lambda: "/tmp/cs.json")
+
+    with pytest.raises(up.ReauthRequired):
+        up.check_youtube_upload_available(
+            client_secrets="/tmp/cs.json",
+            credentials_file="/tmp/cred.json",
+            get_code_callback=lambda url: "CODE",
+        )
+
+
+def test_upload_one_video_captures_video_id_from_real_main(monkeypatch, tmp_path):
+    import argparse
+
+    sys.path.insert(
+        0, str(Path(__file__).resolve().parent.parent / "youtube-upload")
+    )
+    import youtube_upload.main as ymain
+
+    monkeypatch.setattr(ymain, "get_youtube_handler", lambda options: object())
+    monkeypatch.setattr(
+        ymain,
+        "upload_youtube_video",
+        lambda youtube, options, path, total, index: "vid999",
+    )
+
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"x")
+    ns = argparse.Namespace(
+        video=video.as_posix(),
+        title="T",
+        description=None,
+        description_file=None,
+        category=None,
+        tags=None,
+        privacy="private",
+        publish_at=None,
+        recording_date=None,
+        default_language=None,
+        default_audio_language=None,
+        thumbnail=None,
+        playlist=None,
+        client_secrets=None,
+        credentials_file=None,
+        auth_browser=False,
+        open_link=False,
+    )
+    result = up._upload_one_video(ns, video, ymain)
+    assert result["exit_code"] == 0
+    assert result["video_id"] == "vid999"
+
+
 def test_upload_video_returns_result_dict(monkeypatch, tmp_path, fake_vendored):
     video = tmp_path / "test.mp4"
     video.write_bytes(b"x")

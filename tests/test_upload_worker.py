@@ -6,6 +6,7 @@ import pytest
 from PySide6.QtCore import QCoreApplication
 
 from app.upload_worker import UploadConfig, UploadWorker
+from upload_mp4_to_youtube import ReauthRequired
 
 
 @pytest.fixture(scope="module")
@@ -82,6 +83,66 @@ def test_upload_worker_auth_failure_aborts(qapp, monkeypatch, tmp_path):
     worker.auth_required.connect(on_auth_required)
     worker.finished.connect(lambda r: results.update(r))
     assert _run_and_pump(qapp, worker)
+    assert len(auth_msgs) == 1
+    assert results["status"] == "aborted"
+    assert results["reason"] == "youtube-auth-failed"
+
+
+def test_upload_worker_reauth_required_retries_without_prompt(qapp, monkeypatch, tmp_path):
+    calls = {"n": 0}
+
+    def fake_check(*a, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ReauthRequired(
+                "invalid_grant: Token has been expired or revoked."
+            )
+        return None
+
+    monkeypatch.setattr("app.auth_flow.check_youtube_upload_available", fake_check)
+    monkeypatch.setattr(
+        "app.upload_worker.upload_video",
+        lambda path, **kw: {
+            "file": path,
+            "name": path,
+            "exit_code": 0,
+            "video_id": "ok",
+        },
+    )
+    worker = UploadWorker(UploadConfig(files=[str(tmp_path / "a.mp4")]))
+    results = {}
+    auth_msgs = []
+
+    worker.auth_required.connect(auth_msgs.append)
+    worker.finished.connect(lambda r: results.update(r))
+    assert _run_and_pump(qapp, worker)
+    assert auth_msgs == []
+    assert calls["n"] == 2
+    assert results["status"] == "done"
+
+
+def test_upload_worker_reauth_required_falls_back_to_prompt(qapp, monkeypatch, tmp_path):
+    calls = {"n": 0}
+
+    def fake_check(*a, **kw):
+        calls["n"] += 1
+        if calls["n"] > 10:
+            raise RuntimeError("safety valve")
+        raise ReauthRequired("invalid_grant: Token has been expired or revoked.")
+
+    monkeypatch.setattr("app.auth_flow.check_youtube_upload_available", fake_check)
+    worker = UploadWorker(UploadConfig(files=[str(tmp_path / "a.mp4")]))
+    results = {}
+    auth_msgs = []
+
+    def on_auth_required(msg):
+        auth_msgs.append(msg)
+        worker.cancel()
+
+    worker.auth_required.connect(on_auth_required)
+    worker.finished.connect(lambda r: results.update(r))
+    assert _run_and_pump(qapp, worker)
+    assert calls["n"] == 2
     assert len(auth_msgs) == 1
     assert results["status"] == "aborted"
     assert results["reason"] == "youtube-auth-failed"

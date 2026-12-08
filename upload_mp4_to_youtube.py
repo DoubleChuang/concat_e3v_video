@@ -25,6 +25,13 @@ REPO_ROOT = Path(__file__).resolve().parent
 YOUTUBE_UPLOAD_SRC = REPO_ROOT / "youtube-upload"
 DEFAULT_LOG_FILE = REPO_ROOT / "upload_mp4_to_youtube.log"
 
+logger = logging.getLogger(__name__)
+
+
+class ReauthRequired(Exception):
+    """Stored YouTube authorization is permanently invalid; log in again."""
+
+
 SUPPORTED_VIDEO_EXTENSIONS = frozenset({
     ".mp4", ".mov", ".m4v", ".mkv", ".avi", ".wmv", ".flv", ".webm",
     ".mpg", ".mpeg", ".mpeg4", ".mpegps", ".3gp", ".3gpp", ".3g2",
@@ -411,11 +418,19 @@ def check_youtube_upload_available(
             if auth_browser
             else console.get_code
         )
-    youtube = auth.get_resource(
+    logger.info(
+        "checking YouTube auth (client_secrets=%s, credentials=%s)",
         resolved_client_secrets,
         resolved_credentials,
-        get_code_callback=get_code_callback,
     )
+    try:
+        youtube = auth.get_resource(
+            resolved_client_secrets,
+            resolved_credentials,
+            get_code_callback=get_code_callback,
+        )
+    except auth.ReauthRequired as exc:
+        raise ReauthRequired(str(exc)) from exc
     if youtube is None:
         raise RuntimeError(
             "Cannot authenticate with YouTube"
@@ -426,6 +441,7 @@ def check_youtube_upload_available(
         part="id",
         maxResults=1,
     ).execute()
+    logger.info("YouTube auth check succeeded")
 
 
 def _default_client_secrets_path() -> str | None:

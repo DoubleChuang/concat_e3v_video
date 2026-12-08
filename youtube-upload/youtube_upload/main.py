@@ -190,8 +190,10 @@ def parse_options_error(parser, options):
         raise OptionsError(msg)
 
 
-def run_main(parser, options, args, output=sys.stdout):
+def run_main(parser, options, args, output=None):
     """Run the main scripts from the parsed options/args."""
+    if output is None:
+        output = sys.stdout
     parse_options_error(parser, options)
     youtube = get_youtube_handler(options)
 
