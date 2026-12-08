@@ -1,4 +1,7 @@
+import logging
+import os
 import sys
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -23,6 +26,39 @@ configure_ssl_certificates()
 
 # Let the window paint first, then check quietly in the background.
 AUTO_CHECK_DELAY_MS = 3000
+
+logger = logging.getLogger(__name__)
+
+
+def _app_log_path() -> Path:
+    if sys.platform == "darwin":
+        base = Path.home() / "Library" / "Logs" / "concat-e3v"
+    else:
+        base = Path.home() / ".concat-e3v"
+    return base / "app.log"
+
+
+def _configure_logging(log_path: Path | None = None) -> Path:
+    log_path = log_path or _app_log_path()
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    formatter = logging.Formatter(
+        "%(asctime)s %(levelname)s %(name)s %(message)s"
+    )
+    root = logging.getLogger()
+    if not any(
+        isinstance(handler, RotatingFileHandler)
+        for handler in root.handlers
+    ):
+        root.setLevel(logging.INFO)
+        file_handler = RotatingFileHandler(
+            log_path, maxBytes=1_000_000, backupCount=3, encoding="utf-8"
+        )
+        file_handler.setFormatter(formatter)
+        root.addHandler(file_handler)
+        stream_handler = logging.StreamHandler()
+        stream_handler.setFormatter(formatter)
+        root.addHandler(stream_handler)
+    return log_path
 
 
 def _run_update_probe() -> int:
@@ -64,6 +100,13 @@ def _connect(
 
 
 def main() -> int:
+    log_path = _configure_logging()
+    logger.info(
+        "concat-e3v started (pid=%s, argv=%s, log=%s)",
+        os.getpid(),
+        sys.argv,
+        log_path,
+    )
     if "--check-updates" in sys.argv:
         return _run_update_probe()
 
