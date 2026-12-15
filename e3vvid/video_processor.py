@@ -101,6 +101,7 @@ class VideoProcessor:
         self._merge_all = merge_all
         self._mute_seconds = mute_seconds
         self._ffmpeg_bin = ffmpeg_bin
+        self.skipped_files: list[tuple[str, str]] = []
 
     def convert_filename_to_datetime(
         self, filename, format="%Y%m%d%H%M%S"
@@ -193,6 +194,78 @@ class VideoProcessor:
         if text.startswith("file '") and text.endswith("'"):
             return text[6:-1]
         return text
+
+    def _record_skipped(self, path: str, reason: str) -> None:
+        entry = (path, reason)
+        if entry in self.skipped_files:
+            return
+        self.skipped_files.append(entry)
+        logging.warning("略過損壞檔案 %s（%s）", path, reason)
+
+    def _check_usable(self, path: str) -> tuple[bool, str]:
+        try:
+            file = Path(path)
+            if not file.is_file():
+                return False, "檔案不存在"
+            if file.stat().st_size == 0:
+                return False, "空檔案"
+        except OSError:
+            return False, "無法讀取"
+        duration, _ = self._probe_media(path)
+        if duration is None or duration <= 0:
+            return False, "無法讀取或不完整"
+        return True, ""
+
+    def _filter_group(
+        self,
+        lines: list[str],
+        cancel_event: Event | None = None,
+    ) -> list[str]:
+        kept = []
+        for line in lines:
+            if cancel_event is not None and cancel_event.is_set():
+                return []
+            path = self._line_to_path(line)
+            usable, reason = self._check_usable(path)
+            if usable:
+                kept.append(line)
+            else:
+                self._record_skipped(path, reason)
+        return kept
+
+    def _demux_ok(self, path: str) -> bool:
+        rc, _, _ = self._run_ffmpeg(
+            [
+                self._ffmpeg_bin, "-v", "error", "-xerror",
+                "-i", path, "-map", "0", "-c", "copy",
+                "-f", "null", "-",
+            ]
+        )
+        return rc == 0
+
+    def _find_bad_clips(
+        self, paths: list[str]
+    ) -> list[tuple[str, str]]:
+        bad = []
+        for path in paths:
+            usable, reason = self._check_usable(path)
+            if not usable:
+                bad.append((path, reason))
+            elif not self._demux_ok(path):
+                bad.append((path, "讀取時發生錯誤"))
+        return bad
+
+    def _output_name_for(self, path: str) -> str:
+        dat = self.convert_filename_to_datetime(path)
+        suffix = "_muted" if self._mute_seconds > 0 else ""
+        return f"{dat.strftime('%Y_%m_%dT%H:%M:%S')}{suffix}.mp4"
+
+    @staticmethod
+    def _unlink_quietly(path: Path) -> None:
+        try:
+            path.unlink()
+        except OSError:
+            pass
 
     def _plan_group(
         self,
@@ -322,30 +395,65 @@ class VideoProcessor:
     ) -> list:
         video_names = []
         with tempfile.TemporaryDirectory() as tmpdir:
-            for i, v in enumerate(video_list):
+            tmp = Path(tmpdir)
+            for i, lines in enumerate(video_list):
                 if cancel_event is not None and cancel_event.is_set():
                     return []
-                videolist = Path(tmpdir) / f"videolist{i}.txt"
-                with open(videolist, "w", encoding="utf-8") as f:
-                    f.writelines(v)
-
-                dat = self.convert_filename_to_datetime(
-                    self._line_to_path(v[0])
+                video_name = self._concat_group(
+                    i, lines, dst, tmp, cancel_event
                 )
-                base_name = dat.strftime("%Y_%m_%dT%H:%M:%S")
-                suffix = "_muted" if self._mute_seconds > 0 else ""
-                video_name = f"{base_name}{suffix}.mp4"
-
-                cmd = self._build_concat_cmd(videolist.as_posix(), video_name)
-                rc, out, err = self._run_ffmpeg(cmd, cancel_event)
-                if cancel_event is not None and cancel_event.is_set():
-                    return []
-                if rc != 0:
-                    print("處理失敗:", err)
-                    return []
-                print("成功:", out)
-                video_names.append(video_name)
+                if video_name is not None:
+                    video_names.append(video_name)
         return video_names
+
+    def _concat_group(
+        self,
+        index: int,
+        lines: list,
+        dst: Path,
+        tmp: Path,
+        cancel_event: Event | None,
+    ) -> str | None:
+        videolist = tmp / f"videolist{index}.txt"
+        lines = list(lines)
+        for attempt in range(2):
+            if not lines:
+                return None
+            if cancel_event is not None and cancel_event.is_set():
+                return None
+            paths = [self._line_to_path(line) for line in lines]
+            video_name = self._output_name_for(paths[0])
+            with open(videolist, "w", encoding="utf-8") as f:
+                f.writelines(lines)
+
+            cmd = self._build_concat_cmd(
+                videolist.as_posix(), video_name
+            )
+            rc, out, err = self._run_ffmpeg(cmd, cancel_event)
+            if cancel_event is not None and cancel_event.is_set():
+                return None
+            if rc == 0:
+                print("成功:", out)
+                return video_name
+
+            bad = self._find_bad_clips(paths)
+            self._unlink_quietly(dst / video_name)
+            if not bad or attempt == 1:
+                for path, reason in bad:
+                    self._record_skipped(path, reason)
+                print("處理失敗:", err)
+                logging.error(
+                    "群組合併失敗，略過 %s: %s", video_name, err
+                )
+                return None
+            bad_paths = {path for path, _ in bad}
+            for path, reason in bad:
+                self._record_skipped(path, reason)
+            lines = [
+                line for line in lines
+                if self._line_to_path(line) not in bad_paths
+            ]
+        return None
 
     def _concat_muted(
         self,
@@ -454,19 +562,42 @@ class VideoProcessor:
                 rc, _, err = self._run_ffmpeg(cmd, cancel_event)
                 if cancel_event is not None and cancel_event.is_set():
                     return []
-                if rc != 0:
-                    print("處理失敗:", err)
+                if rc == 0:
+                    names.append(plan.output_name)
+                    continue
+                logging.error(
+                    "fallback concat failed for %s: %s",
+                    plan.output_name,
+                    err,
+                )
+                video_name = self._concat_group(
+                    plan.index, plan.lines, dst, tmp, cancel_event
+                )
+                if cancel_event is not None and cancel_event.is_set():
                     return []
-                names.append(plan.output_name)
+                if video_name is not None:
+                    names.append(video_name)
             return names
 
     def concat(self, cancel_event: Event | None = None) -> list:
+        self.skipped_files = []
         video_list = self.find_continous_video()
+        prepared = []
+        for lines in video_list:
+            if cancel_event is not None and cancel_event.is_set():
+                return []
+            kept = self._filter_group(lines, cancel_event)
+            if cancel_event is not None and cancel_event.is_set():
+                return []
+            if kept:
+                prepared.append(kept)
         dst = Path(self._dst_video_dir)
         dst.mkdir(parents=True, exist_ok=True)
+        if not prepared:
+            return []
         if self._mute_seconds > 0:
-            return self._concat_muted(video_list, dst, cancel_event)
-        return self._concat_copy(video_list, dst, cancel_event)
+            return self._concat_muted(prepared, dst, cancel_event)
+        return self._concat_copy(prepared, dst, cancel_event)
 
     def upload_to_youtube(self, video_names: list):
         results = []

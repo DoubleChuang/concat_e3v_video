@@ -37,7 +37,7 @@ def make_processor(tmp_path, names, merge_all=False, mute_seconds=0, ffmpeg_bin=
     src = tmp_path / "src"
     src.mkdir()
     for n in names:
-        (src / n).touch()
+        (src / n).write_bytes(b"x")
     dst = tmp_path / "dst"
     return VideoProcessor(
         str(src), str(dst),
@@ -110,6 +110,7 @@ def test_concat_cmd_uses_ffmpeg_bin(tmp_path):
 
 def test_concat_returns_muted_name(tmp_path, monkeypatch):
     proc = make_processor(tmp_path, ["20260825000000_1.ts"], mute_seconds=10)
+    monkeypatch.setattr(proc, "_probe_media", lambda p: (60.0, None))
     monkeypatch.setattr("e3vvid.video_processor.Popen", _FakePopen)
     names = proc.concat()
     assert names == ["2026_08_25T00:00:00_muted.mp4"]
@@ -119,6 +120,7 @@ def test_concat_respects_cancel_event(tmp_path, monkeypatch):
     proc = make_processor(tmp_path, ["20260825000000_1.ts", "20260825000100_2.ts"])
     cancel = threading.Event()
     cancel.set()
+    monkeypatch.setattr(proc, "_probe_media", lambda p: (60.0, None))
     monkeypatch.setattr("e3vvid.video_processor.Popen", _FakePopen)
     names = proc.concat(cancel_event=cancel)
     assert names == []
@@ -153,6 +155,7 @@ def test_concat_cancel_kills_and_drains(tmp_path, monkeypatch):
         tmp_path,
         ["20260825000000_1.ts", "20260825000100_2.ts"],
     )
+    monkeypatch.setattr(proc, "_probe_media", lambda p: (60.0, None))
     cancel = threading.Event()
 
     def set_cancel():
@@ -174,6 +177,7 @@ def test_concat_works_with_read_only_cwd(tmp_path, monkeypatch):
     ro_dir = tmp_path / "ro"
     ro_dir.mkdir()
     monkeypatch.chdir(ro_dir)
+    monkeypatch.setattr(proc, "_probe_media", lambda p: (60.0, None))
     monkeypatch.setattr("e3vvid.video_processor.Popen", _FakePopen)
     try:
         os.chmod(ro_dir, 0o500)
@@ -194,6 +198,7 @@ def test_concat_videolist_is_outside_cwd_with_abs_paths(tmp_path, monkeypatch):
 
     proc = make_processor(tmp_path, ["20260825000000_1.ts"])
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(proc, "_probe_media", lambda p: (60.0, None))
     monkeypatch.setattr("e3vvid.video_processor.Popen", CapturingPopen)
     proc.concat()
 
@@ -689,3 +694,162 @@ def test_concat_muted_integration(tmp_path):
         return float(result.stdout.strip())
 
     assert abs(stream_duration("v") - stream_duration("a")) <= 0.25
+
+
+def _resolved(tmp_path, name):
+    return (tmp_path / "src" / name).resolve().as_posix()
+
+
+def test_concat_skips_corrupt_file_and_concats_rest(tmp_path, monkeypatch):
+    names = [
+        "20260825000000_1.ts",
+        "20260825000100_2.ts",
+        "20260825000200_3.ts",
+    ]
+    proc = make_processor(tmp_path, names)
+    bad_name = names[1]
+
+    def fake_probe(path):
+        if Path(path).name == bad_name:
+            return None, None
+        return 60.0, None
+
+    monkeypatch.setattr(proc, "_probe_media", fake_probe)
+    monkeypatch.setattr("e3vvid.video_processor.Popen", CapturingPopen)
+    CapturingPopen.captured, CapturingPopen.lists = [], {}
+    CapturingPopen.fail_prefix, CapturingPopen.fail_final = False, False
+
+    assert proc.concat() == ["2026_08_25T00:00:00.mp4"]
+
+    lines = CapturingPopen.lists["videolist0.txt"].splitlines()
+    assert len(lines) == 2
+    assert names[0] in lines[0]
+    assert names[2] in lines[1]
+    assert proc.skipped_files == [
+        (_resolved(tmp_path, bad_name), "無法讀取或不完整")
+    ]
+
+
+def test_concat_skips_zero_byte_file_without_probing(tmp_path, monkeypatch):
+    names = ["20260825000000_1.ts", "20260825000100_2.ts"]
+    proc = make_processor(tmp_path, names)
+    (tmp_path / "src" / names[1]).write_bytes(b"")
+    probed = []
+
+    def fake_probe(path):
+        probed.append(Path(path).name)
+        return 60.0, None
+
+    monkeypatch.setattr(proc, "_probe_media", fake_probe)
+    monkeypatch.setattr("e3vvid.video_processor.Popen", CapturingPopen)
+    CapturingPopen.captured, CapturingPopen.lists = [], {}
+    CapturingPopen.fail_prefix, CapturingPopen.fail_final = False, False
+
+    assert proc.concat() == ["2026_08_25T00:00:00.mp4"]
+    assert names[1] not in probed
+    assert proc.skipped_files == [
+        (_resolved(tmp_path, names[1]), "空檔案")
+    ]
+
+
+def test_concat_continues_after_group_failure(tmp_path, monkeypatch):
+    names = ["20260825000000_1.ts", "20260825000500_2.ts"]
+    proc = make_processor(tmp_path, names)
+    monkeypatch.setattr(proc, "_probe_media", lambda p: (60.0, None))
+    monkeypatch.setattr(proc, "_find_bad_clips", lambda paths: [])
+
+    class FailingFirstGroup(_FakePopen):
+        def __init__(self, cmd, stdout=None, stderr=None, text=False):
+            super().__init__(cmd, stdout, stderr, text)
+            if Path(cmd[-1]).name == "2026_08_25T00:00:00.mp4":
+                self.returncode = 1
+
+    monkeypatch.setattr("e3vvid.video_processor.Popen", FailingFirstGroup)
+
+    assert proc.concat() == ["2026_08_25T00:05:00.mp4"]
+
+
+def test_concat_removes_file_that_breaks_concat_and_retries(
+    tmp_path, monkeypatch
+):
+    names = [
+        "20260825000000_1.ts",
+        "20260825000100_2.ts",
+        "20260825000200_3.ts",
+    ]
+    proc = make_processor(tmp_path, names)
+    monkeypatch.setattr(proc, "_probe_media", lambda p: (60.0, None))
+    monkeypatch.setattr(
+        proc, "_demux_ok", lambda p: Path(p).name != names[1]
+    )
+
+    class FailsWhenBadFileListed(_FakePopen):
+        attempts = []
+
+        def __init__(self, cmd, stdout=None, stderr=None, text=False):
+            super().__init__(cmd, stdout, stderr, text)
+            content = Path(cmd[cmd.index("-i") + 1]).read_text()
+            type(self).attempts.append(content)
+            if names[1] in content:
+                self.returncode = 1
+
+    monkeypatch.setattr(
+        "e3vvid.video_processor.Popen", FailsWhenBadFileListed
+    )
+    FailsWhenBadFileListed.attempts = []
+
+    assert proc.concat() == ["2026_08_25T00:00:00.mp4"]
+    assert len(FailsWhenBadFileListed.attempts) == 2
+    assert names[1] in FailsWhenBadFileListed.attempts[0]
+    assert names[1] not in FailsWhenBadFileListed.attempts[1]
+    assert proc.skipped_files == [
+        (_resolved(tmp_path, names[1]), "讀取時發生錯誤")
+    ]
+
+
+def test_concat_muted_skips_corrupt_file(tmp_path, monkeypatch):
+    names = [
+        "20260825000000_1.ts",
+        "20260825000100_2.ts",
+        "20260825000200_3.ts",
+    ]
+    proc = make_processor(tmp_path, names, mute_seconds=10)
+    bad_name = names[1]
+
+    def fake_probe(path):
+        if Path(path).name == bad_name:
+            return None, None
+        return 60.0, AUDIO_48K
+
+    monkeypatch.setattr(proc, "_probe_media", fake_probe)
+    monkeypatch.setattr("e3vvid.video_processor.Popen", CapturingPopen)
+    CapturingPopen.captured, CapturingPopen.lists = [], {}
+    CapturingPopen.fail_prefix, CapturingPopen.fail_final = False, False
+
+    assert proc.concat() == ["2026_08_25T00:00:00_muted.mp4"]
+
+    prefix_lines = CapturingPopen.lists["prefix0.txt"].splitlines()
+    final_lines = CapturingPopen.lists["final0.txt"].splitlines()
+    assert len(prefix_lines) == 1
+    assert names[0] in prefix_lines[0]
+    assert names[1] not in "\n".join(prefix_lines + final_lines)
+    assert names[2] in final_lines[1]
+    assert proc.skipped_files == [
+        (_resolved(tmp_path, bad_name), "無法讀取或不完整")
+    ]
+
+
+def test_concat_muted_continues_after_group_failure(tmp_path, monkeypatch):
+    names = ["20260825000000_1.ts", "20260825000500_2.ts"]
+    proc = _muted_fast_proc(tmp_path, monkeypatch, names)
+    monkeypatch.setattr(proc, "_demux_ok", lambda p: True)
+
+    class FailingFirstGroup(_FakePopen):
+        def __init__(self, cmd, stdout=None, stderr=None, text=False):
+            super().__init__(cmd, stdout, stderr, text)
+            if Path(cmd[-1]).name == "2026_08_25T00:00:00_muted.mp4":
+                self.returncode = 1
+
+    monkeypatch.setattr("e3vvid.video_processor.Popen", FailingFirstGroup)
+
+    assert proc.concat() == ["2026_08_25T00:05:00_muted.mp4"]

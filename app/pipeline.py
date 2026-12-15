@@ -52,6 +52,7 @@ def run_pipeline(cfg: PipelineConfig) -> dict:
             "reason": "youtube-auth-failed",
             "video_names": [],
             "upload_results": [],
+            "skipped_files": [],
         }
 
     cfg.log(f"開始合併: {cfg.src_dir} -> {cfg.dst_dir}")
@@ -66,12 +67,16 @@ def run_pipeline(cfg: PipelineConfig) -> dict:
     )
 
     video_names = processor.concat(cancel_event=cfg.cancel_event)
+    skipped_files = list(getattr(processor, "skipped_files", []))
+    for path, reason in skipped_files:
+        cfg.log(f"略過損壞檔案: {path}（{reason}）")
     if cfg.cancel_event is not None and cfg.cancel_event.is_set():
         return {
             "status": "aborted",
             "reason": "cancelled",
             "video_names": video_names,
             "upload_results": [],
+            "skipped_files": skipped_files,
         }
     if not video_names:
         return {
@@ -79,6 +84,7 @@ def run_pipeline(cfg: PipelineConfig) -> dict:
             "reason": "concat-failed",
             "video_names": [],
             "upload_results": [],
+            "skipped_files": skipped_files,
         }
     cfg.log(f"合併後影片: {video_names}")
 
@@ -90,6 +96,7 @@ def run_pipeline(cfg: PipelineConfig) -> dict:
                 "reason": "youtube-auth-failed",
                 "video_names": video_names,
                 "upload_results": [],
+                "skipped_files": skipped_files,
             }
         cancelled = False
         for name in video_names:
@@ -130,6 +137,7 @@ def run_pipeline(cfg: PipelineConfig) -> dict:
                 "reason": "cancelled",
                 "video_names": video_names,
                 "upload_results": upload_results,
+                "skipped_files": skipped_files,
             }
 
     return {
@@ -137,4 +145,5 @@ def run_pipeline(cfg: PipelineConfig) -> dict:
         "video_names": video_names,
         "upload_results": upload_results,
         "reason": None,
+        "skipped_files": skipped_files,
     }

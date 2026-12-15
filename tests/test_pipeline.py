@@ -273,3 +273,27 @@ def test_pipeline_skips_history_without_file(monkeypatch, tmp_path):
     cfg = make_cfg(tmp_path, upload_enabled=True, auth_callback=lambda: True)
     run_pipeline(cfg)
     assert calls == []
+
+
+def test_pipeline_logs_and_returns_skipped_files(monkeypatch, tmp_path):
+    logs = []
+
+    class FakeProcessor:
+        def __init__(self, *a, **kw):
+            self.skipped_files = [
+                ("/src/20260825000100_bad.ts", "空檔案"),
+            ]
+
+        def concat(self, cancel_event=None):
+            return ["out.mp4"]
+
+    monkeypatch.setattr("app.pipeline.VideoProcessor", FakeProcessor)
+    cfg = make_cfg(tmp_path, log=logs.append)
+    result = run_pipeline(cfg)
+    assert any(
+        "/src/20260825000100_bad.ts" in line and "空檔案" in line
+        for line in logs
+    )
+    assert result["skipped_files"] == [
+        ("/src/20260825000100_bad.ts", "空檔案"),
+    ]
