@@ -1,6 +1,8 @@
+import os
 import re
 from pathlib import Path
 
+from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog,
     QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
@@ -35,6 +37,20 @@ def _strip_quotes(text: str) -> str:
     return text
 
 
+def _file_url_to_path(text: str) -> str | None:
+    if not text.lower().startswith("file:"):
+        return None
+    url = QUrl(text)
+    if not url.isLocalFile():
+        return None
+    if url.host() not in ("", "localhost"):
+        return url.toLocalFile()
+    path = url.path()
+    if os.name == "nt" and re.match(r"^/[A-Za-z]:[/\\]", path):
+        return path[1:]
+    return path
+
+
 def parse_pasted_paths(text: str) -> list[str]:
     parts = re.split(r"[\n,]+", text)
     paths: list[str] = []
@@ -42,6 +58,9 @@ def parse_pasted_paths(text: str) -> list[str]:
         cleaned = _strip_quotes(part).strip()
         if not cleaned:
             continue
+        local_path = _file_url_to_path(cleaned)
+        if local_path is not None:
+            cleaned = local_path
         paths.append(str(Path(cleaned).expanduser()))
     return paths
 

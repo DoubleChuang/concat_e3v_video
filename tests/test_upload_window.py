@@ -21,6 +21,40 @@ def test_parse_pasted_paths_expanduser_and_blanks():
     ]
 
 
+def test_parse_pasted_paths_file_url(tmp_path):
+    path = tmp_path / "a b.mp4"
+    path.write_bytes(b"x")
+    assert parse_pasted_paths(path.as_uri()) == [str(path)]
+
+
+def test_parse_pasted_paths_file_url_with_unicode(tmp_path):
+    path = tmp_path / "行車 記錄.mp4"
+    path.write_bytes(b"x")
+    assert parse_pasted_paths(path.as_uri()) == [str(path)]
+
+
+def test_parse_pasted_paths_localhost_file_url(tmp_path):
+    path = tmp_path / "a.mp4"
+    path.write_bytes(b"x")
+    uri = path.as_uri().replace("file://", "file://localhost", 1)
+    assert parse_pasted_paths(uri) == [str(path)]
+
+
+def test_parse_pasted_paths_quoted_file_url(tmp_path):
+    path = tmp_path / "a b.mp4"
+    path.write_bytes(b"x")
+    assert parse_pasted_paths(f'"{path.as_uri()}"') == [str(path)]
+
+
+def test_parse_pasted_paths_file_url_mixed_with_plain_path(tmp_path):
+    url_path = tmp_path / "a b.mp4"
+    plain_path = tmp_path / "c.mp4"
+    url_path.write_bytes(b"x")
+    plain_path.write_bytes(b"x")
+    text = f"{url_path.as_uri()}\n{plain_path}"
+    assert parse_pasted_paths(text) == [str(url_path), str(plain_path)]
+
+
 def test_resolve_pasted_paths(tmp_path):
     ok = tmp_path / "a.mp4"
     ok.write_bytes(b"x")
